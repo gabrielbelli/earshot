@@ -12,16 +12,17 @@ Battery, settings and audio switching for your headset, in the Mac menu bar. It 
 brew install gabrielbelli/tap/earshot
 ```
 
-Then open Earshot from Applications and turn on Open at Login in its menu. The headphones icon shows while the headset's USB dongle is plugged in. Needs macOS 14 or later, Apple Silicon or Intel.
+Then open Earshot from Applications and turn on Open at Login in its menu. The icon stays in the menu bar. It shows the battery of each headset or Lark transmitter that is on, and off when a receiver is plugged in but the device itself is not. Needs macOS 14 or later, Apple Silicon or Intel.
 
 Earshot is not notarised. The Homebrew cask clears the quarantine flag so macOS opens it.
 
 ## What it does
 
-- Shows battery, charging and whether the headset is on. The number turns red at 15%.
+- Shows the battery of the headset and of each linked Lark transmitter, together when more than one is on. A device you are actually using is shown first. The number turns red at 15%. Off means a receiver is plugged in and the device is not.
 - Shows when the mic is muted.
-- Moves the Mac's sound output, alert sounds and mic to the headset when it turns on, and back to the previous device, or one you choose, when it turns off. Each part can be turned off.
+- Switches the microphone, sound output and alert sounds down a priority list for each one. You edit the order in the menu. A Lark counts while a transmitter is linked, a headset while it is on, and any other device while it is connected. Alert sounds follow sound output until you give them their own order. When nothing in a list is available, that role can go back to the last device, a device you choose, or stay put. Each role can be turned off.
 - Reads and changes the headset's settings: mic volume, volume limiter, idle power-off, mute light, EQ preset, Bluetooth, and game audio during Bluetooth calls. It sends a setting only when you pick one, so changes made in the phone app stay.
+- Shows a Hollyland Lark M2 while its receiver is plugged in: link, battery, firmware and serial for each transmitter. A linked transmitter's battery is on the menu bar icon, including while the headset is off. The report has no noise-suppression byte, so that stays out.
 
 It talks to the dongle over USB. No driver, no background service, no account, no network, no permission prompts.
 
@@ -37,6 +38,12 @@ It talks to the dongle over USB. No driver, no background service, no account, n
 | Arctis Nova 7, 7X, 7 Gen 2 | various | Not supported yet. Close relatives with different settings |
 
 Your headset's USB ID is under System Information, USB. If you own one of these, or a wireless headset from another brand, a [device report](https://github.com/gabrielbelli/earshot/issues/new?template=device-report.yml) helps more than anything else.
+
+## Receivers
+
+| Receiver | USB ID | Status |
+| --- | --- | --- |
+| Hollyland Lark M2, USB-C | `3547:0007` | Tested. Link, battery, firmware, serial |
 
 ## Other platforms
 

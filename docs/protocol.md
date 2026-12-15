@@ -57,3 +57,54 @@ HeadsetControl's older 10-byte `33` format, one byte per band, is for earlier mo
 ## Verified
 
 Every query above was answered by a 7P Gen 2. Writes were checked by reading back the result: mute light, and an EQ preset whose name and ten gains came back exactly. The other writes use the same path but have not each been checked. If you test one, please say so in an issue.
+
+## Lark M2
+
+Hollyland Lark M2 USB-C receiver, USB ID `3547:0007`. The framing is `hid_hup` from Hollyland's Mac upgrader, `LarkM2Upgrade`, which ships with that packer unstripped. The upgrader only opens product `0008`, the camera receiver. Product `0007` answers the same reads. Checked with mic 1 linked and mic 2 off.
+
+### Transport
+
+Every read is one 64-byte HID output report, report ID `55`. After the report ID the host frame is:
+
+| Byte | Value |
+| --- | --- |
+| 0 | `AA` |
+| 1 | `DD` |
+| 2 | command |
+| 3 | `40` plus the device: `0` receiver, `1` mic 1, `2` mic 2 |
+| 4 | payload length, high byte |
+| 5 | payload length, low byte |
+| 6 onward | payload, then one xor byte |
+
+The xor covers the frame from `AA` up to but not including itself. A read has no payload, so it is six bytes long before the xor.
+
+The reply is input report `55`. Its frame starts `BB DD`, repeats the command, and sets bit 7 of byte 3 (`80` plus the device). The upgrader does not check the xor on a reply that has that bit set. Earshot does not either.
+
+The receiver stays quiet until asked. Earshot asks for the link report every second, and for firmware and serial every five seconds.
+
+### Link report: command `10`
+
+Nine bytes. Earshot uses the first four.
+
+| Byte | Meaning |
+| --- | --- |
+| 0 | Mic 1 linked: `01` yes |
+| 1 | Mic 2 linked: `01` yes |
+| 2 | Mic 1 battery, 0 to 100. `00` while that mic is off |
+| 3 | Mic 2 battery |
+
+On the receiver tested here, bytes 4 to 8 were `00 00 00 04 00` both with the mics off and with mic 1 at 99. The upgrader never reads those bytes. Noise suppression is not in this report.
+
+### Firmware: command `03`
+
+Four bytes, shown as `V a.b.c.d`. One reply per device.
+
+### Serial: command `15`
+
+Bytes up to the first `00`. Mic 1's serial is empty until that mic is linked.
+
+### Not sent
+
+Command `02` is the upgrader's own battery read. This receiver did not answer it. The link report already carries both batteries.
+
+Commands `09` and `0d` put a transmitter or the receiver into firmware update. Earshot does not send them.

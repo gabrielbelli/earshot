@@ -39,6 +39,11 @@ struct Readings {
 final class Headset {
     var onChange: (() -> Void)?
     private(set) var state = HeadsetState.noDongle
+    /// The dongle is plugged in. Status can still be unknown: `state` stays `.noDongle` until the first report.
+    private(set) var present = false
+    /// True once a status report has arrived. Until then the headset is not known to be off.
+    private(set) var statusKnown = false
+    private var statusAsks = 0
     /// The dongle's product string, e.g. "Arctis Nova 7P Gen 2".
     private(set) var name = "Headset"
     private(set) var micMuted = false
@@ -69,6 +74,7 @@ final class Headset {
         let timer = Timer(timeInterval: pollInterval, repeats: true) { [weak self] _ in
             guard let self else { return }
             self.request()
+            self.noteStatusAttempt()
             self.ticks += 1
             if self.ticks % settingsEvery == 0 { self.requestSettings() }
         }
@@ -79,6 +85,16 @@ final class Headset {
     /// Asks for the status report; the answer arrives in `handle`.
     func request() {
         send([0xb0])
+    }
+
+    /// No reply is not the same as "headset off". After a few missed reports, stop waiting.
+    private func noteStatusAttempt() {
+        guard device != nil, !statusKnown else { return }
+        statusAsks += 1
+        guard statusAsks >= 4 else { return }
+        statusKnown = true
+        log("headset status report missing, treating it as off")
+        if state == .noDongle { update(.off) } else { onChange?() }
     }
 
     /// Asks for the three settings reports.
@@ -112,6 +128,9 @@ final class Headset {
 
     private func attach(_ device: IOHIDDevice) {
         self.device = device
+        present = true
+        statusKnown = false
+        statusAsks = 0
         productID = IOHIDDeviceGetProperty(device, kIOHIDProductIDKey as CFString) as? Int ?? 0
         name = IOHIDDeviceGetProperty(device, kIOHIDProductKey as CFString) as? String ?? "Headset"
         IOHIDDeviceRegisterInputReportCallback(device, reportBuffer, 64, { context, _, _, _, _, bytes, length in
@@ -124,6 +143,9 @@ final class Headset {
     private func detach(_ device: IOHIDDevice) {
         guard device == self.device else { return }
         self.device = nil
+        present = false
+        statusKnown = false
+        statusAsks = 0
         readings = Readings()
         update(.noDongle)
     }
@@ -137,6 +159,8 @@ final class Headset {
         case 0xa6:
             readings.equaliserName = String(decoding: report.dropFirst(3).prefix { $0 != 0 }, as: UTF8.self)
         case 0xb0:
+            statusKnown = true
+            statusAsks = 0
             readings.status = report
             let raw = Int(bytes[2])
             let level = discreteBatteryIDs.contains(productID) ? min(raw, 4) * 25 : min(raw, 100)
