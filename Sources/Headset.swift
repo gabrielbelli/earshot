@@ -17,7 +17,39 @@ let discreteBatteryIDs: Set<Int> = [0x220a]
 let pollInterval: TimeInterval = 1
 /// Settings change rarely (from the phone app or this menu), so they are read every few polls.
 let settingsEvery = 5
+/// Unanswered polls before a plugged-in device that never reported is treated as off.
+let missedReportsBeforeOff = 4
 let lowBattery = 15
+
+/// Whether a plugged-in device has reported yet. Until it reports, or `missedReportsBeforeOff`
+/// polls go unanswered, its state is unknown and routing waits rather than treating it as off.
+struct ReportWatch {
+    private(set) var known = false
+    private var misses = 0
+
+    /// Counts one unanswered poll. True only on the miss that stops the wait.
+    mutating func missed() -> Bool {
+        guard !known else { return false }
+        misses += 1
+        guard misses >= missedReportsBeforeOff else { return false }
+        known = true
+        return true
+    }
+
+    /// A report arrived. True when the state was not known before.
+    @discardableResult
+    mutating func heard() -> Bool {
+        let wasKnown = known
+        known = true
+        misses = 0
+        return !wasKnown
+    }
+
+    mutating func reset() {
+        known = false
+        misses = 0
+    }
+}
 
 enum HeadsetState: Equatable {
     case noDongle
@@ -26,6 +58,26 @@ enum HeadsetState: Equatable {
     case charging(Int)
     /// On the cable but not charging, i.e. full.
     case pluggedIn(Int)
+}
+
+/// Decodes a b0 status report. Nil for a short report or another opcode.
+func parseHeadsetStatus(_ report: [UInt8], productID: Int) -> (state: HeadsetState, micMuted: Bool)? {
+    guard report.count >= 4, report[0] == 0xb0 else { return nil }
+    let raw = Int(report[2])
+    let level = discreteBatteryIDs.contains(productID) ? min(raw, 4) * 25 : min(raw, 100)
+    // Anything but 03 is off, including 02 while on the charger.
+    let on = report[1] == 0x03
+    let state: HeadsetState
+    if !on {
+        state = .off
+    } else {
+        switch report[3] {
+        case 0x01: state = .charging(level)
+        case 0x02: state = .pluggedIn(level)
+        default: state = .onBattery(level)
+        }
+    }
+    return (state, report.count > 9 && on && report[9] == 0x01)
 }
 
 /// The latest reply to each read query, as received (byte 0 is the query's own opcode).
@@ -41,9 +93,14 @@ final class Headset {
     private(set) var state = HeadsetState.noDongle
     /// The dongle is plugged in. Status can still be unknown: `state` stays `.noDongle` until the first report.
     private(set) var present = false
-    /// True once a status report has arrived. Until then the headset is not known to be off.
-    private(set) var statusKnown = false
-    private var statusAsks = 0
+    /// True once a status report has arrived, or enough polls went unanswered. Until then the
+    /// headset is not known to be off.
+    var statusKnown: Bool { statusWatch.known }
+    /// What routing may rely on: no dongle, or one that has reported.
+    var routingKnown: Bool { !present || statusKnown }
+    private var statusWatch = ReportWatch()
+    /// The last write result, so a failing dongle logs once, not every second.
+    private var writeError: IOReturn = kIOReturnSuccess
     /// The dongle's product string, e.g. "Arctis Nova 7P Gen 2".
     private(set) var name = "Headset"
     private(set) var micMuted = false
@@ -69,14 +126,21 @@ final class Headset {
         }, context)
         // Common modes, so updates still arrive while the menu is open.
         IOHIDManagerScheduleWithRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue)
-        IOHIDManagerOpen(manager, IOOptionBits(kIOHIDOptionsTypeNone))
+        let opened = IOHIDManagerOpen(manager, IOOptionBits(kIOHIDOptionsTypeNone))
+        if opened != kIOReturnSuccess {
+            log(String(format: "headset: could not open the HID manager: 0x%x", opened))
+        }
 
         let timer = Timer(timeInterval: pollInterval, repeats: true) { [weak self] _ in
             guard let self else { return }
             self.request()
             self.noteStatusAttempt()
             self.ticks += 1
-            if self.ticks % settingsEvery == 0 { self.requestSettings() }
+            if self.ticks % settingsEvery == 0 {
+                // Also covers a model that never answers a6.
+                self.logSettings()
+                self.requestSettings()
+            }
         }
         timer.tolerance = 0.1
         RunLoop.main.add(timer, forMode: .common)
@@ -89,10 +153,7 @@ final class Headset {
 
     /// No reply is not the same as "headset off". After a few missed reports, stop waiting.
     private func noteStatusAttempt() {
-        guard device != nil, !statusKnown else { return }
-        statusAsks += 1
-        guard statusAsks >= 4 else { return }
-        statusKnown = true
+        guard device != nil, statusWatch.missed() else { return }
         log("headset status report missing, treating it as off")
         if state == .noDongle { update(.off) } else { onChange?() }
     }
@@ -120,17 +181,21 @@ final class Headset {
         var bytes = [UInt8](repeating: 0, count: 64)
         bytes.replaceSubrange(0..<min(command.count, 64), with: command.prefix(64))
         let result = IOHIDDeviceSetReport(device, kIOHIDReportTypeOutput, 0, bytes, bytes.count)
-        if logIt || result != kIOReturnSuccess {
-            log("sent " + command.prefix(12).map { String(format: "%02x", $0) }.joined(separator: " ")
-                + (result == kIOReturnSuccess ? "" : String(format: " failed: 0x%x", result)))
+        defer { writeError = result }
+        let hex = command.prefix(12).map { String(format: "%02x", $0) }.joined(separator: " ")
+        if result == kIOReturnSuccess {
+            if writeError != kIOReturnSuccess { log("headset writes working again") }
+            if logIt { log("sent " + hex) }
+        } else if logIt || result != writeError {
+            log("sent " + hex + String(format: " failed: 0x%x", result))
         }
     }
 
     private func attach(_ device: IOHIDDevice) {
         self.device = device
         present = true
-        statusKnown = false
-        statusAsks = 0
+        statusWatch.reset()
+        writeError = kIOReturnSuccess
         productID = IOHIDDeviceGetProperty(device, kIOHIDProductIDKey as CFString) as? Int ?? 0
         name = IOHIDDeviceGetProperty(device, kIOHIDProductKey as CFString) as? String ?? "Headset"
         IOHIDDeviceRegisterInputReportCallback(device, reportBuffer, 64, { context, _, _, _, _, bytes, length in
@@ -138,54 +203,49 @@ final class Headset {
         }, Unmanaged.passUnretained(self).toOpaque())
         request()
         requestSettings()
+        onChange?()
     }
 
     private func detach(_ device: IOHIDDevice) {
         guard device == self.device else { return }
         self.device = nil
         present = false
-        statusKnown = false
-        statusAsks = 0
+        statusWatch.reset()
+        writeError = kIOReturnSuccess
         readings = Readings()
-        update(.noDongle)
+        loggedSettings = ""
+        // State can already be .noDongle when unplugged before the first report, and then
+        // update() does not notify. The Switcher still has to hear that the dongle is gone.
+        if state == .noDongle { onChange?() } else { update(.noDongle) }
     }
 
     private func handle(_ bytes: UnsafeMutablePointer<UInt8>, _ length: CFIndex) {
         guard length >= 4 else { return }
         let report = Array(UnsafeBufferPointer(start: bytes, count: length))
-        switch bytes[0] {
+        switch report[0] {
         case 0x20: readings.settings = report
         case 0xa0: readings.power = report
         case 0xa6:
             readings.equaliserName = String(decoding: report.dropFirst(3).prefix { $0 != 0 }, as: UTF8.self)
+            logSettings()
         case 0xb0:
-            statusKnown = true
-            statusAsks = 0
+            statusWatch.heard()
             readings.status = report
-            let raw = Int(bytes[2])
-            let level = discreteBatteryIDs.contains(productID) ? min(raw, 4) * 25 : min(raw, 100)
-            if bytes[1] != 0x03 {
-                update(.off)
-            } else {
-                switch bytes[3] {
-                case 0x01: update(.charging(level))
-                case 0x02: update(.pluggedIn(level))
-                default: update(.onBattery(level))
-                }
-            }
-            let muted = length > 9 && bytes[1] == 0x03 && bytes[9] == 0x01
-            if muted != micMuted {
-                micMuted = muted
-                log(muted ? "mic muted" : "mic unmuted")
+            guard let status = parseHeadsetStatus(report, productID: productID) else { return }
+            update(status.state)
+            if status.micMuted != micMuted {
+                micMuted = status.micMuted
+                log(micMuted ? "mic muted" : "mic unmuted")
                 onChange?()
             }
         default: break
         }
-        if [0x20, 0xa0, 0xa6].contains(bytes[0]) { logSettings() }
     }
 
-    /// One log line with every setting, whenever one changes (phone app or this menu).
+    /// One log line with every setting, whenever one changes (phone app or this menu). Waits for
+    /// the settings and power replies, so a half-read state is not logged.
     private func logSettings() {
+        guard !readings.settings.isEmpty, !readings.power.isEmpty else { return }
         let line = controls.map { control in
             let value = control.read(readings)
             let label = value.flatMap { v in control.options.first { $0.value == v }?.label }

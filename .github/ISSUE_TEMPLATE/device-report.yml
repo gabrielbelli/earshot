@@ -1,22 +1,29 @@
 name: Device report
-description: Tell us how Earshot works with your headset, any brand.
+description: Tell us how Earshot works with your headset or wireless microphone receiver, any brand.
 labels: [device]
 body:
   - type: input
     id: model
     attributes:
-      label: Headset
-      placeholder: SteelSeries Arctis Nova 7P Gen 2
+      label: Device
+      description: Your headset or wireless microphone receiver.
+      placeholder: SteelSeries Arctis Nova 7P Gen 2, or Hollyland Lark M2
     validations:
       required: true
   - type: input
     id: usb-id
     attributes:
       label: USB vendor and product ID
-      description: System Information, USB, your headset or its dongle.
+      description: System Information, USB, your headset's dongle or the receiver.
       placeholder: "1038:2298"
     validations:
       required: true
+  - type: input
+    id: version
+    attributes:
+      label: Earshot version
+      description: About Earshot shows it.
+      placeholder: "1.1.1"
   - type: input
     id: macos
     attributes:
@@ -32,9 +39,10 @@ body:
         - label: Audio switching
         - label: Headset settings show the right values
         - label: Changing a setting takes effect
+        - label: Link and battery of a wireless microphone
   - type: textarea
     id: notes
     attributes:
       label: Anything else
-      description: What went wrong, and the log from `log show --last 10m --predicate 'subsystem == "com.gabrielbelli.Earshot"'`.
+      description: What went wrong, and the log from `/usr/bin/log show --last 10m --predicate 'subsystem == "com.gabrielbelli.Earshot"'`. The log contains the names of your audio devices. Check it before you post it.
       render: text

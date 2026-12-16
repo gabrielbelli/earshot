@@ -80,7 +80,7 @@ The xor covers the frame from `AA` up to but not including itself. A read has no
 
 The reply is input report `55`. Its frame starts `BB DD`, repeats the command, and sets bit 7 of byte 3 (`80` plus the device). The upgrader does not check the xor on a reply that has that bit set. Earshot does not either.
 
-The receiver stays quiet until asked. Earshot asks for the link report every second, and for firmware and serial every five seconds.
+The receiver stays quiet until asked. Earshot asks for the link report every second. It asks for firmware and serial when the receiver is plugged in, when the menu opens and when a transmitter links or unlinks. While a value is still missing, it also asks every five seconds.
 
 ### Link report: command `10`
 
@@ -107,4 +107,4 @@ Bytes up to the first `00`. Mic 1's serial is empty until that mic is linked.
 
 Command `02` is the upgrader's own battery read. This receiver did not answer it. The link report already carries both batteries.
 
-Commands `09` and `0d` put a transmitter or the receiver into firmware update. Earshot does not send them.
+Commands `09` and `0d` put a transmitter or the receiver into firmware update. Earshot does not send them: the command type in `Sources/Lark.swift` holds only `10`, `03` and `15`, and a test checks that set.

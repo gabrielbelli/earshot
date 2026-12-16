@@ -23,6 +23,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         item.menu = menu
         headset.onChange = { [weak self] in self?.route() }
         lark.onChange = { [weak self] in self?.route() }
+        // The device in use leads in the menu bar, so redraw when a default changes. Never route
+        // here: that would undo a hand pick.
+        switcher.onDefaultChange = { [weak self] in self?.render() }
         render()
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
@@ -40,18 +43,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func route() {
         render()
-        guard routeReady else { return }
         applyRouting()
     }
 
+    /// Nothing switches during the launch baseline, menu actions included. A setting changed in
+    /// that time is already saved and applies when the baseline ends.
     private func applyRouting(force: Bool = false) {
-        switcher.apply(
+        guard routeReady else { return }
+        switcher.apply(DeviceStates(
             larkLinked: lark.micLinked,
-            larkKnown: !lark.present || lark.linkKnown,
+            larkKnown: lark.routingKnown,
             headsetOn: headset.isOn,
-            headsetKnown: !headset.present || headset.statusKnown,
-            force: force
-        )
+            headsetKnown: headset.routingKnown
+        ), force: force)
     }
 
     /// One battery shown in the menu bar. The device actually in use is drawn first.
@@ -59,16 +63,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         var symbol: String
         var label: String
         var text: NSAttributedString
+        /// For VoiceOver, e.g. "headset 80%, charging".
+        var spoken: String
         var inUse: Bool
     }
 
     private func render() {
         // The icon stays for as long as Earshot is running. It shows every headset or Lark
         // transmitter that is actually on. "off" is only when a dongle is plugged in and that
-        // device itself is not.
+        // device itself is not. Setting it each time also undoes a hidden state saved by 1.0.0
+        // or left by dragging the icon out of the bar.
         item.isVisible = true
         guard let button = item.button else { return }
-        if headset.state != .noDongle { updateHeadsetStatus() }
+        updateHeadsetStatus()
         button.imagePosition = .imageLeading
 
         var readings = barReadings()
@@ -76,14 +83,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         button.appearsDisabled = false
 
         if readings.isEmpty {
-            let dongleIn = headset.state != .noDongle || lark.present
+            // A Lark that has not reported yet is not "off".
+            let headsetOff = headset.state != .noDongle
+            let larkOff = lark.present && lark.linkKnown
+            let dongleIn = headsetOff || larkOff
             let symbol = headset.state == .noDongle && lark.present ? "mic.fill" : "headphones"
-            button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: dongleIn ? "Off" : "Earshot")
+            button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
             button.attributedTitle = NSAttributedString(string: dongleIn ? "off" : "")
             button.appearsDisabled = dongleIn
+            var spoken: [String] = []
+            if headsetOff { spoken.append("headset off") }
+            if larkOff { spoken.append("\(lark.menuTitle), no microphone linked") }
+            button.setAccessibilityLabel(spoken.isEmpty ? "Earshot" : "Earshot: " + spoken.joined(separator: "; "))
             return
         }
 
+        button.setAccessibilityLabel("Earshot: " + readings.map(\.spoken).joined(separator: "; "))
         if readings.count == 1 {
             button.image = NSImage(systemSymbolName: readings[0].symbol, accessibilityDescription: readings[0].label)
             button.attributedTitle = readings[0].text
@@ -118,23 +133,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func headsetReading(inUse: Bool) -> BarReading? {
         let level: Int
         let charging: Bool
+        var spoken: String
         switch headset.state {
         case .onBattery(let value):
             level = value
             charging = false
-        case .charging(let value), .pluggedIn(let value):
+            spoken = "headset \(value)%"
+        case .charging(let value):
             level = value
             charging = true
+            spoken = "headset \(value)%, charging"
+        case .pluggedIn(let value):
+            level = value
+            charging = true
+            spoken = "headset \(value)%, plugged in"
         case .noDongle, .off:
             return nil
         }
-        let text = NSMutableAttributedString(attributedString: percent(level))
+        if headset.micMuted { spoken += ", microphone muted" }
+        // Red warns about running out, which cannot happen on the cable.
+        let text = NSMutableAttributedString(attributedString: percent(level, warn: !charging))
         if charging {
             let bolt = NSTextAttachment()
             bolt.image = NSImage(systemSymbolName: "bolt.fill", accessibilityDescription: "charging")
             text.append(NSAttributedString(attachment: bolt))
         }
-        return BarReading(symbol: "headphones", label: "Headset", text: text, inUse: inUse)
+        return BarReading(symbol: "headphones", label: "Headset", text: text, spoken: spoken, inUse: inUse)
     }
 
     private func larkReading(inUse: Bool) -> BarReading? {
@@ -145,13 +169,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if index > 0 { text.append(NSAttributedString(string: "·")) }
             text.append(percent(mic.battery, mark: linked.count == 1))
         }
-        return BarReading(symbol: "mic.fill", label: "Lark", text: text, inUse: inUse)
+        let spoken = lark.mics.enumerated().filter { $0.element.linked }
+            .map { "\(lark.menuTitle) mic \($0.offset + 1) \($0.element.battery)%" }
+            .joined(separator: ", ")
+        return BarReading(symbol: "mic.fill", label: "Lark", text: text, spoken: spoken, inUse: inUse)
     }
 
     /// A single battery gets a percent sign. Two sharing one icon stay as `94·88`.
-    private func percent(_ level: Int, mark: Bool = true) -> NSAttributedString {
+    private func percent(_ level: Int, mark: Bool = true, warn: Bool = true) -> NSAttributedString {
         let text = NSMutableAttributedString(string: mark ? "\(level)%" : "\(level)")
-        if level <= lowBattery {
+        if warn, level <= lowBattery {
             text.addAttribute(.foregroundColor, value: NSColor.systemRed, range: NSRange(location: 0, length: text.length))
         }
         return text
@@ -175,9 +202,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func updateHeadsetStatus() {
         switch headset.state {
-        case .noDongle: statusLine.title = "Dongle not plugged in"
+        case .noDongle: return  // The status line is not in the menu then.
         case .off: statusLine.title = "Off"
-        case .onBattery(let level): statusLine.title = "Battery \(level)%, on battery"
+        case .onBattery(let level): statusLine.title = "Battery \(level)%"
         case .charging(let level): statusLine.title = "Battery \(level)%, charging"
         case .pluggedIn(let level): statusLine.title = "Battery \(level)%, plugged in, not charging"
         }
@@ -192,6 +219,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         lark.request()
         lark.requestInfo()
         menu.removeAllItems()
+        // One device list for every row: each enumeration costs a round trip per device to CoreAudio.
+        let devices = Audio.allDevices()
         if headset.state != .noDongle {
             menu.addItem(NSMenuItem.sectionHeader(title: headset.name))
             menu.addItem(statusLine)
@@ -203,15 +232,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         if !menu.items.isEmpty { menu.addItem(.separator()) }
         for role in Role.allCases {
-            menu.addItem(NSMenuItem(title: "\(role.title): \(Audio.currentName(role))", action: nil, keyEquivalent: ""))
+            menu.addItem(NSMenuItem(title: "\(role.title): \(Audio.currentName(role, in: devices))", action: nil, keyEquivalent: ""))
         }
-        menu.addItem(submenu("Audio switching", switchingMenu()))
+        menu.addItem(submenu("Audio switching", switchingMenu(devices)))
         menu.addItem(.separator())
         let login = action("Open at Login", #selector(toggleLogin), nil)
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
         menu.addItem(login)
         menu.addItem(action("About Earshot", #selector(showAbout), nil))
-        menu.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.addItem(withTitle: "Quit Earshot", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     }
 
     private func appendLark(to menu: NSMenu) {
@@ -225,7 +254,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(NSMenuItem(title: receiver, action: nil, keyEquivalent: ""))
     }
 
-    private func switchingMenu() -> NSMenu {
+    private func switchingMenu(_ devices: [AudioDevice]) -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
         for role in Role.allCases {
@@ -239,41 +268,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let preferred = Settings.preferred(role)
             let current = Audio.defaultDevice(role)
             for (index, device) in preferred.enumerated() {
-                let title = "\(index + 1). \(Audio.label(device))" + unavailableSuffix(device, role)
+                let matches = Audio.devices(matching: device.key, in: devices)
+                    .filter { Audio.hasStreams($0.id, role.scope) }
+                // The live name when connected: the saved one can be a placeholder or out of date.
+                let name = matches.first.map(Audio.label) ?? Audio.label(device)
+                let title = "\(index + 1). \(name)" + unavailableSuffix(matches)
                 let entry = submenu(title, preferredItemMenu(role, index, count: preferred.count))
-                let active = Audio.devices(matching: device.key).contains {
-                    $0.id == current && Audio.hasStreams($0.id, role.scope)
-                }
-                entry.state = active ? .on : .off
+                entry.state = matches.contains { $0.id == current } ? .on : .off
                 menu.addItem(entry)
             }
-            menu.addItem(submenu("Add a device", addDeviceMenu(role)))
+            menu.addItem(submenu("Add a device", addDeviceMenu(role, devices)))
         }
         menu.addItem(.separator())
         menu.addItem(NSMenuItem.sectionHeader(title: "Switch automatically"))
         for role in Role.allCases {
-            let entry = action(role.title, #selector(toggleUse(_:)), role.rawValue)
-            entry.state = Settings.useHeadset(role) ? .on : .off
+            let entry = action(role.title, #selector(toggleAutomatic(_:)), role.rawValue)
+            entry.state = Settings.switchesAutomatically(role) ? .on : .off
             menu.addItem(entry)
         }
         menu.addItem(.separator())
-        menu.addItem(NSMenuItem.sectionHeader(title: "When none are available, switch to"))
+        menu.addItem(NSMenuItem.sectionHeader(title: "When no listed device is available"))
         for role in Role.allCases {
-            menu.addItem(submenu("\(role.title): \(label(Settings.fallback(role)))", fallbackMenu(role)))
+            menu.addItem(submenu("\(role.title): \(label(Settings.fallback(role), devices))", fallbackMenu(role, devices)))
         }
         return menu
     }
 
-    /// Shown on a row that is in the list but should not take over yet.
-    private func unavailableSuffix(_ device: Preferred, _ role: Role) -> String {
-        let matches = Audio.devices(matching: device.key).filter { Audio.hasStreams($0.id, role.scope) }
+    /// Shown on a row that is in the list but should not take over yet. `matches` are the
+    /// connected devices of that row with a stream for the role.
+    private func unavailableSuffix(_ matches: [AudioDevice]) -> String {
         if matches.isEmpty { return " (not connected)" }
         if matches.contains(where: Audio.isLark) {
-            if lark.present && !lark.linkKnown { return "" }
-            if !lark.micLinked { return " (off)" }
+            if !lark.routingKnown { return "" }
+            if !lark.micLinked { return " (not linked)" }
         }
         if matches.contains(where: Audio.isHeadset) {
-            if headset.present && !headset.statusKnown { return "" }
+            if !headset.routingKnown { return "" }
             if !headset.isOn { return " (off)" }
         }
         return ""
@@ -292,39 +322,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return menu
     }
 
-    private func addDeviceMenu(_ role: Role) -> NSMenu {
+    private func addDeviceMenu(_ role: Role, _ all: [AudioDevice]) -> NSMenu {
         let menu = NSMenu()
-        let devices = Audio.addableDevices(for: role)
-        guard !devices.isEmpty else {
+        let addable = Audio.addableDevices(for: role, in: all)
+        guard !addable.isEmpty else {
             menu.addItem(caption("No other devices"))
             return menu
         }
-        for device in devices {
+        for device in addable {
             menu.addItem(action(device.name, #selector(addPreferred(_:)), [role.rawValue, device.stored]))
         }
         return menu
     }
 
-    private func fallbackMenu(_ role: Role) -> NSMenu {
+    private func fallbackMenu(_ role: Role, _ all: [AudioDevice]) -> NSMenu {
         let menu = NSMenu()
         let current = Settings.fallback(role)
         func add(_ title: String, _ fallback: Fallback) {
             let entry = action(title, #selector(chooseFallback(_:)), [role.rawValue, fallback.stored])
-            entry.state = fallback == current ? .on : .off
+            entry.state = fallback.selects(current) ? .on : .off
             menu.addItem(entry)
         }
-        add("Don't switch", .none)
-        add("Last used" + (switcher.previousName(role).map { " (\($0))" } ?? ""), .previous)
+        add(Self.dontSwitch, .none)
+        add(Self.lastUsed + (switcher.previousName(role, in: all).map { " (\($0))" } ?? ""), .previous)
         menu.addItem(.separator())
         let chosen = Settings.preferred(role)
-        let devices = Audio.devices(for: role).filter { device in
+        let connected = Audio.devices(for: role, in: all)
+        let devices = connected.filter { device in
             !chosen.contains { Audio.covers(device, $0) }
         }
         for device in devices {
-            add(device.name, .device(uid: device.uid, name: device.name))
+            add(Audio.label(device), .device(uid: device.uid, name: Audio.label(device)))
         }
+        // The saved device, when it is not offered above: it is either in the list or gone.
         if case .device(let uid, let name) = current, !devices.contains(where: { $0.uid == uid }) {
-            add("\(name) (not connected)", current)
+            if let device = connected.first(where: { $0.uid == uid }) ?? Audio.device(uid: uid, in: all) {
+                add(Audio.label(device), current)
+            } else {
+                add("\(name) (not connected)", current)
+            }
         }
         return menu
     }
@@ -333,14 +369,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let menu = NSMenu()
         menu.autoenablesItems = false
         if !headset.isOn {
-            menu.addItem(NSMenuItem.sectionHeader(title: "Turn it on to change these"))
+            menu.addItem(NSMenuItem.sectionHeader(title: "Headset is off"))
         }
         for (index, control) in controls.enumerated() {
             let current = control.read(headset.readings)
             // An EQ preset made in the phone app is not in our list, so show its name as it is.
             let label = current.flatMap { value in control.options.first { $0.value == value }?.label }
                 ?? (control.title == "Equaliser" ? headset.readings.equaliserName : nil)
-                ?? "unknown"
+                ?? "Not available"
             let options = NSMenu()
             options.autoenablesItems = false
             for option in control.options {
@@ -367,11 +403,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return NSMenuItem(title: title, action: nil, keyEquivalent: "")
     }
 
-    private func label(_ fallback: Fallback) -> String {
+    private static let dontSwitch = "Don’t switch"
+    private static let lastUsed = "Last used"
+
+    private func label(_ fallback: Fallback, _ all: [AudioDevice]) -> String {
         switch fallback {
-        case .none: "don't switch"
-        case .previous: "last used"
-        case .device(_, let name): name
+        case .none: Self.dontSwitch
+        case .previous: Self.lastUsed
+        case .device(let uid, let name): Audio.device(uid: uid, in: all).map(Audio.label) ?? name
         }
     }
 
@@ -403,9 +442,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         headset.send(commands: controls[pair[0]].commands(pair[1]))
     }
 
-    @objc private func toggleUse(_ sender: NSMenuItem) {
+    @objc private func toggleAutomatic(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String, let role = Role(rawValue: raw) else { return }
-        Settings.setUseHeadset(role, !Settings.useHeadset(role))
+        Settings.setSwitchesAutomatically(role, !Settings.switchesAutomatically(role))
         applyRouting(force: true)
     }
 
@@ -468,7 +507,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let link = "https://github.com/gabrielbelli/earshot"
         let credits = NSMutableAttributedString(
             string: "Battery, settings and audio switching for your headset. Link and battery for a Hollyland Lark M2.\n\n",
-            attributes: [.font: NSFont.systemFont(ofSize: 11)])
+            attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.labelColor])
         credits.append(NSAttributedString(string: link, attributes: [.link: link, .font: NSFont.systemFont(ofSize: 11)]))
         NSApp.activate()
         NSApp.orderFrontStandardAboutPanel(options: [.credits: credits])
