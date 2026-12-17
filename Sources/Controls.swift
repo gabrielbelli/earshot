@@ -14,7 +14,11 @@
 import Foundation
 
 struct Control {
+    /// How the panel and the Settings window show it. A switch has the values 0 and 1.
+    enum Style { case slider, choice, toggle, menu }
+
     let title: String
+    let style: Style
     let options: [(label: String, value: Int)]
     /// Reports to send, in order; each starts with the command byte.
     let commands: (Int) -> [[UInt8]]
@@ -60,33 +64,35 @@ private func equaliserFrames(_ index: Int) -> [[UInt8]] {
 // MARK: - The list
 
 let controls: [Control] = [
-    Control(title: "Microphone volume",
+    Control(title: "Microphone volume", style: .slider,
             options: [("Off", 0)] + (1...7).map { ("\($0)" + ($0 == 7 ? " (max)" : ""), $0) },
             commands: setting(0x37),
             read: { byte($0.settings, 1) }),
-    Control(title: "Volume limiter",
+    Control(title: "Volume limiter", style: .toggle,
             options: [("Off", 0), ("On", 1)],
             commands: setting(0x3a),
             read: { byte($0.settings, 3) }),
-    Control(title: "Turn off when idle",
+    Control(title: "Turn off when idle", style: .menu,
             options: [("Never", 0), ("After 1 minute", 1), ("After 5 minutes", 5), ("After 10 minutes", 10),
                       ("After 15 minutes", 15), ("After 30 minutes", 30), ("After 45 minutes", 45),
                       ("After 1 hour", 60), ("After 75 minutes", 75), ("After 90 minutes", 90)],
             commands: setting(0xa3),
             read: { byte($0.power, 1) }),
-    Control(title: "Mute light brightness",
+    Control(title: "Mute light brightness", style: .menu,
             options: [("Off", 0), ("Low", 1), ("Medium", 2), ("High", 3)],
             commands: setting(0xae),
             read: { byte($0.power, 2) }),
-    Control(title: "Equaliser",
+    Control(title: "Equaliser", style: .choice,
             options: equaliserPresets.indices.map { (equaliserPresets[$0].name, $0) },
             commands: equaliserFrames,
             read: { readings in readings.equaliserName.flatMap { name in equaliserPresets.firstIndex { $0.name == name } } }),
-    Control(title: "Bluetooth",
+    // Used by the headset the next time it turns on; it does not switch Bluetooth at once. Only the
+    // live state can be read (b0), so this shows the last pick, or the live state before any pick.
+    Control(title: "Bluetooth when turned on", style: .toggle,
             options: [("Off", 0), ("On", 1)],
             commands: setting(0xb2),
-            read: { byte($0.status, 7).map { $0 == 0x00 ? 1 : 0 } }),
-    Control(title: "Game audio during Bluetooth calls",
+            read: { $0.bluetoothAtPowerOn ?? $0.bluetoothOn.map { $0 ? 1 : 0 } }),
+    Control(title: "Game audio during Bluetooth calls", style: .menu,
             options: [("Unchanged", 0), ("12 dB lower", 1), ("Muted", 2)],
             commands: setting(0xb3),
             read: { byte($0.status, 8) }),

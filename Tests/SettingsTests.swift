@@ -39,6 +39,37 @@ private func withSettings(_ world: World, _ body: (SettingsStore) -> Void) {
 private let nothing = World(devices: [], inputs: [], outputs: [])
 
 func runSettingsTests() {
+    test("a list edit adds once, moves to the final position and removes by key") {
+        withSettings(.standard) { _ in
+            let a = Fake.larkEntry, b = Fake.headsetEntry, c = Fake.budsEntry
+            Settings.setPreferred(.input, [a, b])
+            expect(Settings.add(c, to: .input), "new device")
+            expect(!Settings.add(Preferred(key: c.key.uppercased(), name: "x"), to: .input), "already listed")
+            expectEqual(Settings.preferred(.input), [a, b, c])
+            expect(Settings.move(key: a.key, in: .input, to: 2), "first to last")
+            expectEqual(Settings.preferred(.input), [b, c, a])
+            expect(Settings.move(key: a.key, in: .input, to: 0), "last to first")
+            expectEqual(Settings.preferred(.input), [a, b, c])
+            expect(!Settings.move(key: a.key, in: .input, to: 0), "already there")
+            expect(!Settings.move(key: a.key, in: .input, to: 3), "past the end")
+            expect(!Settings.move(key: a.key, in: .input, to: -1), "before the start")
+            expect(!Settings.move(key: "gone", in: .input, to: 0), "not listed")
+            expect(Settings.remove(key: b.key, from: .input), "listed")
+            expect(!Settings.remove(key: b.key, from: .input), "already removed")
+            expectEqual(Settings.preferred(.input), [a, c])
+        }
+    }
+    test("a tile drops the owner from a device name") {
+        func short(_ name: String) -> String { SettingsModel.Source(uid: "u", name: name, art: "", inUse: false).shortName }
+        expectEqual(short("Sam’s AirPods Pro"), "AirPods Pro")
+        expectEqual(short("Sam's Mic"), "Mic")
+        expectEqual(short("MacBook Pro Speakers"), "MacBook Pro Speakers")
+    }
+    test("fallback options are identified by UID, not by name") {
+        expectEqual(Fallback.device(uid: "u", name: "Old").id, Fallback.device(uid: "u", name: "New").id)
+        expect(Fallback.none.id != Fallback.previous.id)
+    }
+
     test("a missing key means the default order") {
         withSettings(nothing) { _ in
             expectEqual(Settings.preferred(.input), [

@@ -1,3 +1,4 @@
 build/
 dist/
 .DS_Store
+streamdeck/com.gabrielbelli.earshot.sdPlugin/profiles/

@@ -23,7 +23,7 @@ body:
     attributes:
       label: Earshot version
       description: About Earshot shows it.
-      placeholder: "1.1.1"
+      placeholder: "2.0.0"
   - type: input
     id: macos
     attributes:

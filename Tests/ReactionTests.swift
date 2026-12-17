@@ -4,9 +4,10 @@ import CoreAudio
 import Foundation
 
 private func change(_ new: AudioDevice, ownWrite: Bool = false, choice: Choice?, oldGone: Bool = false,
-                    oldPreferred: Bool = false, newSilent: Bool = false, newJustArrived: Bool = false) -> DefaultChange {
+                    oldPreferred: Bool = false, newSilent: Bool = false, newJustArrived: Bool = false,
+                    newBluetoothMic: Bool = false) -> DefaultChange {
     DefaultChange(new: new.id, ownWrite: ownWrite, choice: choice, oldGone: oldGone, oldPreferred: oldPreferred,
-                  newSilent: newSilent, newJustArrived: newJustArrived)
+                  newSilent: newSilent, newJustArrived: newJustArrived, newBluetoothMic: newBluetoothMic)
 }
 
 func runReactionTests() {
@@ -44,6 +45,15 @@ func runReactionTests() {
     test("a move onto a device that just connected is put back") {
         expectEqual(Routing.reaction(to: change(Fake.budsIn, choice: lark, newJustArrived: true)),
                     .putBack("was picked by macOS when it arrived"))
+    }
+
+    test("a move onto a Bluetooth device while a higher listed device is ready is put back, at any time") {
+        expectEqual(Routing.reaction(to: change(Fake.budsIn, choice: lark, newBluetoothMic: true)),
+                    .putBack("is Bluetooth, which macOS picks by itself"))
+        expectEqual(Routing.reaction(to: change(Fake.budsIn, choice: nil, newBluetoothMic: true)), .keep,
+                    "with nothing ready the Bluetooth device stays")
+        expectEqual(Routing.reaction(to: change(Fake.budsIn, choice: .device(Fake.budsIn.id), newBluetoothMic: true)),
+                    .ignore, "a Bluetooth device that is the list's choice stays")
     }
 
     test("a move onto a listed but silent device is put back") {

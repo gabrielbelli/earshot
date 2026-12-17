@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  body { font: 13px -apple-system, Helvetica, sans-serif; color: #d8d8d8; background: transparent; margin: 8px 10px; }
+  label { display: grid; grid-template-columns: 90px 1fr; align-items: center; margin: 6px 0; }
+  select { width: 100%; background: #3d3d3d; color: #d8d8d8; border: 0; border-radius: 3px; padding: 3px; }
+  .toggle-only { display: none; }
+  body.toggle .toggle-only { display: grid; }
+</style>
+</head>
+<body>
+<label>Role
+  <select id="role">
+    <option value="output">Sound output</option>
+    <option value="input">Microphone</option>
+    <option value="alerts">Sound effects (alerts)</option>
+  </select>
+</label>
+<label><span id="first">Device</span><select id="uid"></select></label>
+<label class="toggle-only">Device B<select id="uidB"></select></label>
+<script>
+// The panel's own UUID is the context for setSettings: the key's context is dropped silently.
+let ws, piUUID, settings = {}, devices = {outputs: [], inputs: []};
+
+function fill(select, chosen, chosenName) {
+  const role = document.getElementById("role").value;
+  const list = role === "input" ? devices.inputs : devices.outputs;
+  select.innerHTML = '<option value="">Choose…</option>';
+  const all = list.slice();
+  if (chosen && !all.find((d) => d.uid === chosen)) all.push({uid: chosen, name: (chosenName || chosen) + " (not connected)"});
+  for (const d of all) {
+    const o = document.createElement("option");
+    o.value = d.uid; o.textContent = d.name; o.selected = d.uid === chosen;
+    select.appendChild(o);
+  }
+}
+function draw() {
+  document.getElementById("role").value = settings.role || "output";
+  fill(document.getElementById("uid"), settings.uid, settings.name);
+  fill(document.getElementById("uidB"), settings.uidB, settings.nameB);
+}
+function save() {
+  const sel = (id) => document.getElementById(id);
+  const name = (s) => s.selectedOptions[0] && s.value ? s.selectedOptions[0].textContent.replace(/ \(not connected\)$/, "") : "";
+  settings = {role: sel("role").value, uid: sel("uid").value, name: name(sel("uid")),
+    uidB: sel("uidB").value, nameB: name(sel("uidB"))};
+  ws.send(JSON.stringify({event: "setSettings", context: piUUID, payload: settings}));
+}
+document.getElementById("role").addEventListener("change", () => {
+  settings.role = document.getElementById("role").value; settings.uid = ""; settings.uidB = ""; draw(); save();
+});
+document.getElementById("uid").addEventListener("change", save);
+document.getElementById("uidB").addEventListener("change", save);
+
+function connectElgatoStreamDeckSocket(port, uuid, registerEvent, info, actionInfo) {
+  piUUID = uuid;
+  const action = JSON.parse(actionInfo);
+  settings = (action.payload && action.payload.settings) || {};
+  if (action.action.endsWith(".toggle")) { document.body.classList.add("toggle"); document.getElementById("first").textContent = "Device A"; }
+  ws = new WebSocket("ws://127.0.0.1:" + port);
+  ws.onopen = () => ws.send(JSON.stringify({event: registerEvent, uuid}));
+  ws.onmessage = (ev) => {
+    const msg = JSON.parse(ev.data);
+    if (msg.event === "sendToPropertyInspector") { devices = msg.payload; draw(); }
+    if (msg.event === "didReceiveSettings") { settings = msg.payload.settings || {}; draw(); }
+  };
+  draw();
+}
+</script>
+</body>
+</html>

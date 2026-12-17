@@ -4,7 +4,7 @@
 
 Battery, settings and audio switching for your headset, in the Mac menu bar. It was built for the SteelSeries Arctis Nova 7P and replaces SteelSeries GG there with one small app. Other headsets, from any brand, are welcome.
 
-<p align="center"><img src="docs/screenshots/menu.png" width="720" alt="Earshot's menu"></p>
+<p align="center"><img src="docs/screenshots/panel.png" width="720" alt="The Earshot panel with the headset's settings, and the Settings window with the microphone list"></p>
 
 ## Install
 
@@ -12,27 +12,25 @@ Battery, settings and audio switching for your headset, in the Mac menu bar. It 
 brew install gabrielbelli/tap/earshot
 ```
 
-Then open Earshot from Applications and turn on Open at Login in its menu. The icon stays in the menu bar. It shows the battery of each headset or Lark transmitter that is on, and off when a receiver is plugged in but the device itself is not. Needs macOS 14 or later, Apple Silicon or Intel.
+Then open Earshot from Applications and turn on Open at login in Settings. Click the icon for the headset's settings, the Lark and device switching. Right-click it for the menu. The icon stays in the menu bar. It shows the battery of each headset or Lark transmitter that is on, and off when a receiver is plugged in but the device itself is not. Needs macOS 14 or later, Apple Silicon or Intel.
 
 Earshot is not notarised. The Homebrew cask clears the quarantine flag so macOS opens it.
 
 ## What it does
 
 - Shows the battery of the headset and of each linked Lark transmitter, together when more than one is on. A device you are actually using is shown first. The number turns red at 15% or lower, except while the headset charges. Off means a receiver is plugged in and the device is not.
-- Shows when the mic is muted.
+- Shows when the headset's mic is muted.
+- Mutes every microphone at once, and gives each one its own level back afterwards. See [Mute](#mute).
 - Switches the microphone, sound output and alert sounds down a priority list for each one. See [Audio switching](#audio-switching).
-- Reads and changes the headset's settings: mic volume, volume limiter, idle power-off, mute light, EQ preset, Bluetooth, and game audio during Bluetooth calls. It sends a setting only when you pick one, so changes made in the phone app stay.
+- Reads and changes the headset's settings: mic volume, volume limiter, idle power-off, mute light, EQ preset, whether Bluetooth comes on with the headset, and game audio during Bluetooth calls. It sends a setting only when you pick one, so changes made in the phone app stay.
 - Shows a Hollyland Lark M2 while its receiver is plugged in: link, battery, firmware and serial for each transmitter. A linked transmitter's battery is on the menu bar icon, including while the headset is off. The report has no noise-suppression byte, so that stays out.
+- Shows your devices and their batteries on a [Stream Deck](#stream-deck) (beta), and switches and mutes from there.
 
-It talks to the dongle over USB. No driver, no background service, no account, no network, no permission prompts.
-
-<p align="center"><img src="docs/screenshots/settings.png" width="720" alt="Headset settings"></p>
-
-The screenshots show version 1.0.0.
+It talks to the dongle over USB. No driver, no background service, no account, no network. The only permission it can need is Accessibility, and only to mute through Vorssaint.
 
 ## Audio switching
 
-Each role (microphone, sound output, alert sounds) has its own list, edited in the menu under Audio switching. The first ready device in the list gets the role. A Lark counts while a transmitter is linked, and only for the microphone. A headset counts while it is on. Any other device counts while it is connected.
+Each role (microphone, sound output, alert sounds) has its own list, edited in Settings, or in the menu under Audio switching. The first ready device in the list gets the role. A Lark counts while a transmitter is linked, and only for the microphone. A headset counts while it is on. Any other device counts while it is connected.
 
 Alert sounds follow sound output until you give them their own list. Each role can be turned off under Switch automatically.
 
@@ -40,7 +38,38 @@ When no listed device is ready, a role goes to the device used before, to a devi
 
 A device you pick by hand stays until a listed device becomes ready or stops being ready. A hand pick also ends when you change a setting under Audio switching, or when the headset turns on or off or a Lark transmitter links or unlinks, if a listed device is ready for that role. Battery changes do not count. When a device you picked goes away, the first ready device in the list takes over again.
 
-macOS also moves the defaults by itself, and CoreAudio does not say who made a change. While a listed device is ready, Earshot puts a move back when it goes onto a device that connected in the last few seconds. It also puts back a move onto a listed device that is not ready. It treats any other move as a hand pick. Earshot's log records each decision.
+macOS also moves the defaults by itself, and CoreAudio does not say who made a change. While a listed device is ready, Earshot puts these moves back:
+
+- Onto a device that connected in the last few seconds.
+- The microphone, onto AirPods or another Bluetooth device below the ready device in the list. macOS does this at any time, for example when an app starts to record. To use that microphone, pick it in Earshot's panel or on a Stream Deck key, or move it up the list.
+- Onto a listed device that is not ready.
+
+It treats any other move as a hand pick. Earshot's log records each decision.
+
+## Mute
+
+Mute all, in the panel and the menu, mutes every microphone that has a mute or volume control, and any that connects while it is on. A microphone that could not be muted is named as still live. An iPhone used through Continuity has no control and stays live; Earshot says so while it is the microphone in use.
+
+If you use [Vorssaint](https://github.com/vorssaint/vorssaint-utils), Earshot can use its Mic Mute instead, so both always agree. Choose it in Settings, General. Earshot reads the shortcut from Vorssaint and presses it, which needs the Accessibility permission. From a Stream Deck key, Stream Deck presses it and needs the permission instead.
+
+## Stream Deck
+
+<p align="center"><img src="docs/screenshots/streamdeck.png" width="640" alt="Stream Deck keys: output and microphone, live and muted"></p>
+
+The plugin is in beta. It comes with Earshot and is not in the Elgato Marketplace yet. Install it from Earshot's Settings, Stream Deck. It needs Stream Deck 7.1 or later. After an Earshot update, install it again to update it.
+
+| Key | What it does |
+| --- | --- |
+| Output and microphone | Shows both, with their batteries. A press opens a picker on the other keys, or mutes, with the picker on a hold |
+| Mute all microphones | Red when every microphone is muted, yellow when one is still live |
+| Set device | Switches a role to one device |
+| Toggle devices | Switches a role between two devices |
+
+The picker needs the 15-key Stream Deck. The other keys work on any model.
+
+## Device icons
+
+Each device has a picture, in the panel, the menu bar and on the Stream Deck keys. Change it in Settings, Device Icons, or import your own PNG, JPEG or SVG. A file name that ends in `Template` follows the text colour.
 
 ## Headsets
 
@@ -73,7 +102,7 @@ Earshot is Mac only. Elsewhere:
 brew uninstall earshot
 ```
 
-Settings are in `~/Library/Preferences/com.gabrielbelli.Earshot.plist`.
+Settings are in `~/Library/Preferences/com.gabrielbelli.Earshot.plist`. Pictures you imported are in `~/Library/Application Support/Earshot`. Remove the Stream Deck plugin in Stream Deck.
 
 ## Build from source
 

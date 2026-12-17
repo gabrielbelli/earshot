@@ -1,0 +1,107 @@
+{
+  "Name": "Earshot",
+  "Description": "Shows and switches the sound output and microphone, and mutes every microphone, through Earshot.",
+  "Author": "Gabriel Belli",
+  "URL": "https://github.com/gabrielbelli/earshot",
+  "Version": "2.0.0.0",
+  "Icon": "imgs/plugin",
+  "Category": "Earshot",
+  "CategoryIcon": "imgs/category",
+  "CodePath": "bin/plugin.js",
+  "SDKVersion": 2,
+  "Software": {
+    "MinimumVersion": "7.1"
+  },
+  "OS": [
+    {
+      "Platform": "mac",
+      "MinimumVersion": "14"
+    }
+  ],
+  "Nodejs": {
+    "Version": "24"
+  },
+  "UUID": "com.gabrielbelli.earshot",
+  "Profiles": [
+    {
+      "Name": "profiles/Earshot Picker",
+      "DeviceType": 0,
+      "ReadOnly": true,
+      "DontAutoSwitchWhenInstalled": true
+    }
+  ],
+  "Actions": [
+    {
+      "UUID": "com.gabrielbelli.earshot.devices",
+      "Name": "Output and microphone",
+      "Icon": "imgs/devices",
+      "Tooltip": "Shows the sound output and the microphone. Press to pick either on the other keys, or set it to mute on a tap and open the picker on a hold.",
+      "SupportedInMultiActions": false,
+      "States": [
+        {
+          "Image": "imgs/key-devices",
+          "TitleAlignment": "bottom",
+          "FontSize": "11"
+        }
+      ],
+      "PropertyInspectorPath": "pi/main.html",
+      "DisableAutomaticStates": true
+    },
+    {
+      "UUID": "com.gabrielbelli.earshot.mute",
+      "Name": "Mute all microphones",
+      "Icon": "imgs/mute",
+      "Tooltip": "Mutes every microphone with Earshot or Vorssaint, as set in Earshot. Red: every microphone except an iPhone is muted.",
+      "SupportedInMultiActions": false,
+      "DisableAutomaticStates": true,
+      "States": [
+        {
+          "Image": "imgs/key-mute",
+          "TitleAlignment": "bottom",
+          "FontSize": "11"
+        }
+      ]
+    },
+    {
+      "UUID": "com.gabrielbelli.earshot.set",
+      "Name": "Set device",
+      "Icon": "imgs/devices",
+      "Tooltip": "Switches a role to one chosen device.",
+      "PropertyInspectorPath": "pi/device.html",
+      "States": [
+        {
+          "Image": "imgs/key-devices",
+          "TitleAlignment": "bottom",
+          "FontSize": "11"
+        }
+      ]
+    },
+    {
+      "UUID": "com.gabrielbelli.earshot.toggle",
+      "Name": "Toggle devices",
+      "Icon": "imgs/devices",
+      "Tooltip": "Switches a role between two chosen devices.",
+      "PropertyInspectorPath": "pi/device.html",
+      "States": [
+        {
+          "Image": "imgs/key-devices",
+          "TitleAlignment": "bottom",
+          "FontSize": "11"
+        }
+      ]
+    },
+    {
+      "UUID": "com.gabrielbelli.earshot.slot",
+      "Name": "Picker key",
+      "Icon": "imgs/devices",
+      "Tooltip": "A key of the Earshot picker.",
+      "VisibleInActionsList": false,
+      "SupportedInMultiActions": false,
+      "States": [
+        {
+          "Image": "imgs/key-devices"
+        }
+      ]
+    }
+  ]
+}

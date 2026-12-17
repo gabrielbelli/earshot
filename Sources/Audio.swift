@@ -247,6 +247,11 @@ enum Audio {
         return type
     }
 
+    static func isBluetooth(_ id: AudioObjectID) -> Bool {
+        let type = transportType(id)
+        return type == kAudioDeviceTransportTypeBluetooth || type == kAudioDeviceTransportTypeBluetoothLE
+    }
+
     static func isBuiltIn(_ id: AudioObjectID) -> Bool {
         transportType(id) == kAudioDeviceTransportTypeBuiltIn
     }
@@ -275,7 +280,7 @@ enum Audio {
         if err == noErr && now == id {
             log("\(role.title) -> \(name(of: id))")
         } else if err == noErr {
-            log("\(role.title) did not stay on \(name(of: id)), still \(name(of: now))")
+            log("anomaly: \(role.title) did not stay on \(name(of: id)), still \(name(of: now))")
         } else {
             log("could not set \(role.title) to \(name(of: id)): \(err)")
         }
@@ -454,6 +459,9 @@ struct DefaultChange {
     var newSilent: Bool
     /// The new device connected only a few seconds ago.
     var newJustArrived: Bool
+    /// The new device is Bluetooth. macOS moves roles onto Bluetooth devices by itself at any time,
+    /// for example when an app starts to record, not only when they connect.
+    var newBluetoothMic = false
 }
 
 enum Reaction: Equatable {
@@ -544,8 +552,8 @@ enum Routing {
     }
 
     /// CoreAudio does not say who changed a default. A move onto a silent listed device, or onto a
-    /// device that has just connected while a listed device is ready for the role, is taken to be
-    /// macOS, and is put back. A move away from a
+    /// device that has just connected, or of the microphone onto a Bluetooth device, while a higher listed device is ready for the
+    /// role, is taken to be macOS, and is put back. A move away from a
     /// device that went away is routed again. Any other move is taken to be a hand pick.
     static func reaction(to change: DefaultChange) -> Reaction {
         // Includes the fallback, which by definition is not the list's choice.
@@ -565,6 +573,7 @@ enum Routing {
         guard change.new != want else { return .ignore }
         if change.newSilent { return .putBack("is not ready") }
         if want != nil, change.newJustArrived { return .putBack("was picked by macOS when it arrived") }
+        if want != nil, change.newBluetoothMic { return .putBack("is Bluetooth, which macOS picks by itself") }
         return .keep
     }
 
@@ -640,6 +649,33 @@ struct CorrectionBudget {
     }
 }
 
+/// Spots a role that stays off the list's choice: a macOS move Earshot did not put back, a put-back
+/// that did not stick, or a hand pick. Each episode is reported once, with an "anomaly:" log line.
+struct Watchdog {
+    static let grace: TimeInterval = 20
+
+    private var since: [Role: (current: AudioObjectID, want: AudioObjectID, at: Date)] = [:]
+    private var reported: Set<Role> = []
+
+    /// Takes what the role is on and what the list wants, or nil when the list wants nothing in
+    /// particular. Returns true once per episode, when the mismatch has lasted `grace` seconds.
+    mutating func check(_ role: Role, current: AudioObjectID, want: AudioObjectID?, at now: Date) -> Bool {
+        guard let want, current != want else {
+            since[role] = nil
+            reported.remove(role)
+            return false
+        }
+        if let open = since[role], open.current == current, open.want == want {
+            guard !reported.contains(role), now.timeIntervalSince(open.at) >= Self.grace else { return false }
+            reported.insert(role)
+            return true
+        }
+        since[role] = (current, want, now)
+        reported.remove(role)
+        return false
+    }
+}
+
 /// Which devices connected in the last few seconds. macOS moves the defaults onto a new device by
 /// itself, more than once and up to a few seconds later, so a move onto it inside the window is not
 /// a hand pick. A later move is. A device listed at launch may have connected just before it, so
@@ -712,6 +748,13 @@ final class Switcher {
     /// Roles whose listed device went away while a higher entry was still waiting. When the wait
     /// ends with nothing ready, the fallback applies even though the role is on macOS's choice.
     private var owedFallback: Set<Role> = []
+    private var watchdog = Watchdog()
+    /// Devices picked through Earshot itself (the Stream Deck picker), kept like a hand pick and
+    /// not reported by the watchdog. Cleared when the role is routed again.
+    private var deliberate: [Role: AudioObjectID] = [:]
+    /// Roles last put back or kept as a hand pick, for the anomaly line.
+    private var lastReaction: [Role: String] = [:]
+    private var auditTimer: Timer?
 
     init() {
         arrivals = Arrivals(listed: Set(Audio.allDevices().map(\.id)), at: Date())
@@ -729,6 +772,24 @@ final class Switcher {
                 let now = self.readiness()
                 guard now != self.lastReadiness || self.connectPending else { return }
                 self.route()
+            }
+        }
+        auditTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.audit() }
+    }
+
+    /// Logs an "anomaly:" line when a role has stayed off the list's choice for `Watchdog.grace`.
+    private func audit() {
+        guard started else { return }
+        withSnapshot {
+            for role in Role.allCases where Settings.switchesAutomatically(role) {
+                var want: AudioObjectID?
+                if case .device(let id) = choice(role) { want = id }
+                let current = Audio.defaultDevice(role)
+                if deliberate[role] == current { want = nil }
+                guard watchdog.check(role, current: current, want: want, at: Date()), let want else { continue }
+                let why = lastReaction[role].map { ", last reaction: \($0)" } ?? ""
+                log("anomaly: \(role.title) on \(Audio.name(of: current)) for \(Int(Watchdog.grace)) s, "
+                    + "list wants \(Audio.name(of: want))\(why)")
             }
         }
     }
@@ -798,7 +859,8 @@ final class Switcher {
         let change = DefaultChange(
             new: new, ownWrite: own, choice: choice, oldGone: !arrivals.isListed(old),
             oldPreferred: preferred.contains(old), newSilent: isSilent(new, role),
-            newJustArrived: arrivals.mayBeMacOSMove(new, at: Date()))
+            newJustArrived: arrivals.mayBeMacOSMove(new, at: Date()),
+            newBluetoothMic: role == .input && Audio.isBluetooth(new))
         switch Routing.reaction(to: change) {
         case .ignore:
             return
@@ -810,6 +872,7 @@ final class Switcher {
             owedFallback.remove(role)
             // The next route line for this role must not be dropped as a repeat.
             described[role] = nil
+            lastReaction[role] = "kept \(Audio.name(of: new)) as a hand pick"
             log("\(role.title): \(Audio.name(of: new)) chosen, keeping it until the ready devices change")
         case .putBack(let reason):
             switch corrections.spend(role, at: Date()) {
@@ -825,15 +888,37 @@ final class Switcher {
                     follow(role)
                 }
             case .exhausted:
-                log("\(role.title): \(Audio.name(of: new)) keeps coming back, leaving it")
+                lastReaction[role] = "gave up putting back \(Audio.name(of: new))"
+                log("anomaly: \(role.title): \(Audio.name(of: new)) keeps coming back, leaving it")
             case .refused:
                 break
             }
         }
     }
 
+    /// A device picked on purpose through Earshot. Kept until the ready devices change, as a hand
+    /// pick is. Alerts follow when they follow output.
+    func pick(_ role: Role, uid: String) {
+        guard let device = Audio.device(uid: uid, in: Audio.allDevices()),
+              Audio.hasStreams(device.id, role.scope) else {
+            log("pick \(role.title): no device \(uid.suffix(8))")
+            return
+        }
+        var roles = [role]
+        if role == .output, Settings.alertsFollowOutput() { roles.append(.alerts) }
+        for each in roles {
+            deliberate[each] = device.id
+            owedFallback.remove(each)
+            described[each] = nil
+            write(each, device.id)
+            lastReaction[each] = "picked \(Audio.label(device)) on purpose"
+            log("\(each.title): \(Audio.label(device)) picked on purpose")
+        }
+    }
+
     private func route() {
         corrections.reset()
+        deliberate = [:]
         defer { lastReadiness = readiness() }
         rememberPreferred()
         var waiting = false

@@ -3,6 +3,14 @@
 import Foundation
 
 func runControlsTests() {
+    test("a switch has the values 0 and 1, and a slider every step from 0") {
+        for control in controls {
+            let values = control.options.map(\.value)
+            if control.style == .toggle { expectEqual(values, [0, 1], control.title) }
+            if control.style == .slider { expectEqual(values, Array(0..<values.count), control.title) }
+        }
+    }
+
     test("every option builds frames of 1 to 64 bytes") {
         for control in controls {
             for option in control.options {
@@ -25,7 +33,7 @@ func runControlsTests() {
     test("simple settings send the value, then save") {
         let opcodes: [String: UInt8] = [
             "Microphone volume": 0x37, "Volume limiter": 0x3a, "Turn off when idle": 0xa3,
-            "Mute light brightness": 0xae, "Bluetooth": 0xb2, "Game audio during Bluetooth calls": 0xb3,
+            "Mute light brightness": 0xae, "Bluetooth when turned on": 0xb2, "Game audio during Bluetooth calls": 0xb3,
         ]
         for control in controls {
             guard let opcode = opcodes[control.title] else { continue }
@@ -67,10 +75,13 @@ func runControlsTests() {
         expectEqual(read("Turn off when idle", power), 30)
         expectEqual(read("Mute light brightness", power), 3)
         var status: [UInt8] = [0xb0, 0x03, 80, 0x03, 0, 0, 0, 0x00, 0x02]
-        expectEqual(read("Bluetooth", Readings(status: status)), 1)
+        expectEqual(read("Bluetooth when turned on", Readings(status: status)), 1)
         expectEqual(read("Game audio during Bluetooth calls", Readings(status: status)), 2)
         status[7] = 0x01
-        expectEqual(read("Bluetooth", Readings(status: status)), 0)
+        expectEqual(read("Bluetooth when turned on", Readings(status: status)), 0)
+        // The live state stays off until the headset is next turned on, so a pick wins over it.
+        expectEqual(read("Bluetooth when turned on", Readings(status: status, bluetoothAtPowerOn: 1)), 1)
+        expectEqual(Readings(status: status, bluetoothAtPowerOn: 1).bluetoothOn, false)
         expectEqual(read("Equaliser", Readings(equaliserName: "Focus")), 2)
         expect(read("Equaliser", Readings(equaliserName: "Made in the phone app")) == nil)
         expect(read("Microphone volume", Readings(settings: [0x20])) == nil, "short report")

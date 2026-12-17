@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  body { font: 13px -apple-system, Helvetica, sans-serif; color: #d8d8d8; background: transparent; margin: 8px 10px; }
+  label { display: grid; grid-template-columns: 90px 1fr; align-items: center; margin: 6px 0; }
+  select { width: 100%; background: #3d3d3d; color: #d8d8d8; border: 0; border-radius: 3px; padding: 3px; }
+</style>
+</head>
+<body>
+<label>When pressed
+  <select id="press">
+    <option value="picker">Open the picker</option>
+    <option value="mute">Tap mutes, hold opens the picker</option>
+  </select>
+</label>
+<script>
+// The panel's own UUID is the context for setSettings: the key's context is dropped silently.
+let ws, piUUID, settings = {};
+const press = document.getElementById("press");
+press.addEventListener("change", () => {
+  settings.press = press.value;
+  ws.send(JSON.stringify({event: "setSettings", context: piUUID, payload: settings}));
+});
+function connectElgatoStreamDeckSocket(port, uuid, registerEvent, info, actionInfo) {
+  piUUID = uuid;
+  settings = (JSON.parse(actionInfo).payload || {}).settings || {};
+  press.value = settings.press || "picker";
+  ws = new WebSocket("ws://127.0.0.1:" + port);
+  ws.onopen = () => ws.send(JSON.stringify({event: registerEvent, uuid}));
+}
+</script>
+</body>
+</html>

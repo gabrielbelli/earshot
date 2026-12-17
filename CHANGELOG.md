@@ -2,7 +2,30 @@
 
 All notable changes to Earshot are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [2.0.0] - 2026-12-17
+
+A new panel and Settings window, mute for every microphone, a Stream Deck plugin, and the fix for a microphone that kept moving to AirPods.
+
+### Added
+
+- A click on the menu bar icon opens a panel with the headset, its battery and all its settings, the Lark with the battery of each transmitter, and a button for each sound output and microphone to switch. It also has Mute all. The panel and the Settings window use Liquid Glass on macOS 26 and later.
+- A Settings window with every setting from the menu, with a sidebar. The headset and the Lark each have a page. Sound Output, Microphone and Sound Effects have their device list, with drag to reorder, and the fallback. General has Open at login and the microphone mute.
+- Mute all microphones. Earshot mutes every microphone with a mute or volume control, mutes devices that connect while it is on, and puts each device's own values back when it ends. A microphone that stays live is named. Mute With chooses Earshot or Vorssaint's Mic Mute, with the shortcut set in Vorssaint.
+- A Stream Deck plugin, in beta, installed from Settings. It is not in the Elgato Marketplace yet. Keys: the sound output and microphone with their batteries, which opens a picker for both on the other keys, or mutes on a tap; Mute all microphones; Set device; Toggle devices.
+- A picture for each device, in the panel, the menu bar and on the Stream Deck keys. Each AirPods model has its own. Device Icons in Settings changes a picture or imports one.
+- `earshot://` links: `panel`, `settings/headset` and the other pages, `mute/toggle`, `mute/on`, `mute/off`, and `pick?role=output&uid=…`. A device picked this way is kept like a device picked by hand.
+
+### Fixed
+
+- The microphone no longer stays on AirPods or another Bluetooth device that macOS picks by itself while a higher listed device, such as a linked Lark, is ready. macOS does this at any time, for example when an app starts to record, not only when the device connects. Earshot puts the role back.
+- The headset's Bluetooth setting is now called "Bluetooth when turned on", which is what the command does. Before, Earshot compared it with whether Bluetooth is on now, so a change looked as if it had failed.
+- Headset settings are read back 1.7 seconds after a change. The headset ignores commands for 1.5 seconds after it saves.
+
+### Changed
+
+- The menu opens with a right click or Control-click on the icon. A click opens the panel.
+- To use a Bluetooth microphone that is lower in the list while a higher one is ready, pick it in Earshot. A pick in macOS cannot be told from a move by macOS, and is put back. Sound output and alert sounds still keep a pick made in macOS.
+- Earshot logs a line starting with `anomaly:` when a role stays off its list's first ready device for 20 seconds, when a device it set does not stay, and when it stops putting a role back. Each case is logged once.
 
 ## [1.1.1] - 2026-12-16
 
@@ -58,7 +81,7 @@ All notable changes to Earshot are recorded here. The format follows [Keep a Cha
 
 - First release. Battery, settings and audio switching for the SteelSeries Arctis Nova 7P in the macOS menu bar.
 
-[Unreleased]: https://github.com/gabrielbelli/earshot/compare/v1.1.1...HEAD
+[2.0.0]: https://github.com/gabrielbelli/earshot/compare/v1.1.1...v2.0.0
 [1.1.1]: https://github.com/gabrielbelli/earshot/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/gabrielbelli/earshot/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/gabrielbelli/earshot/releases/tag/v1.0.0

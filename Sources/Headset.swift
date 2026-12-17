@@ -86,7 +86,14 @@ struct Readings {
     var settings: [UInt8] = []   // 20: mic volume, sidetone, limiter
     var power: [UInt8] = []      // a0: idle power-off minutes, mute light
     var equaliserName: String?   // a6: name of the stored EQ preset
+    /// The last b2 sent, which cannot be read back. Kept in Earshot's settings.
+    var bluetoothAtPowerOn: Int?
+
+    /// Whether Bluetooth is on now.
+    var bluetoothOn: Bool? { status.count > 7 ? status[7] == 0x00 : nil }
 }
+
+private let bluetoothKey = "headset.bluetoothAtPowerOn"
 
 final class Headset {
     var onChange: (() -> Void)?
@@ -166,12 +173,17 @@ final class Headset {
     }
 
     /// Sends commands as 64-byte output reports (report ID 0), 50 ms apart (GG spaces them 30 ms),
-    /// then reads the settings back so the menu shows what the headset now has.
+    /// then reads the settings back so the menu shows what the headset now has. The headset ignores
+    /// every command for 1.5 s after a save (09), so the read waits for that.
     func send(commands: [[UInt8]]) {
+        if device != nil, let pick = commands.first(where: { $0.first == 0xb2 && $0.count > 1 }) {
+            readings.bluetoothAtPowerOn = Int(pick[1])
+            Settings.store.set(Int(pick[1]), forKey: bluetoothKey)
+        }
         for (n, command) in commands.enumerated() {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05 * Double(n)) { [weak self] in self?.send(command, log: true) }
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05 * Double(commands.count) + 0.3) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05 * Double(commands.count) + 1.7) { [weak self] in
             self?.requestSettings()
         }
     }
@@ -196,6 +208,7 @@ final class Headset {
         present = true
         statusWatch.reset()
         writeError = kIOReturnSuccess
+        readings.bluetoothAtPowerOn = Settings.store.object(forKey: bluetoothKey) as? Int
         productID = IOHIDDeviceGetProperty(device, kIOHIDProductIDKey as CFString) as? Int ?? 0
         name = IOHIDDeviceGetProperty(device, kIOHIDProductKey as CFString) as? String ?? "Headset"
         IOHIDDeviceRegisterInputReportCallback(device, reportBuffer, 64, { context, _, _, _, _, bytes, length in

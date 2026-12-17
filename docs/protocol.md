@@ -15,7 +15,7 @@ The dongle never sends anything unasked, so Earshot polls. A reply goes to every
 | 1 | Headset power: `03` on, `02` off |
 | 2 | Battery, percent. Original 7P firmware `1038:220a` sends 0 to 4 |
 | 3 | `01` charging, `02` on the cable and full, `03` on battery |
-| 7 | Bluetooth: `00` on, `01` off |
+| 7 | Bluetooth now: `00` on, `01` off |
 | 8 | Game audio during Bluetooth calls: `00` unchanged, `01` 12 dB lower, `02` muted |
 | 9 | Mic: `01` muted |
 
@@ -38,9 +38,9 @@ The dongle answers these even with the headset off, which is how we know the hea
 | Volume limiter | `3a <0/1>` |
 | Idle power-off | `a3 <minutes>`, one of 0, 1, 5, 10, 15, 30, 45, 60, 75, 90 |
 | Mute light | `ae <0-3>` |
-| Bluetooth | `b2 <0/1>` |
+| Bluetooth when the headset turns on. It does not switch Bluetooth at once, and cannot be read back | `b2 <0/1>` |
 | Bluetooth calls | `b3 <0-2>` |
-| Save | `09`, sent after each of the above |
+| Save | `09`, sent after each of the above. The headset ignores every command for 1.5 s after it |
 
 ## Equaliser
 
